@@ -1,0 +1,835 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>Scanner Packing &amp; Anti-Double Resi (Detail Barang)</title>
+  <!-- Library CDN: html5-qrcode (kamera HP & barcode/QR) + PapaParse (CSV) -->
+  <script src="https://unpkg.com/html5-qrcode@2.3.8/html5-qrcode.min.js"></script>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/PapaParse/5.4.1/papaparse.min.js"></script>
+  <style>
+    :root {
+      --bg: #0f172a;
+      --card: #1e293b;
+      --border: #334155;
+      --text: #f8fafc;
+      --muted: #94a3b8;
+      --accent: #38bdf8;
+      --ok: #22c55e;
+      --ok-bg: rgba(34, 197, 94, 0.16);
+      --warn: #f59e0b;
+      --warn-bg: rgba(245, 158, 11, 0.18);
+      --danger: #ef4444;
+      --danger-bg: rgba(239, 68, 68, 0.2);
+    }
+    * { box-sizing: border-box; font-family: system-ui, -apple-system, Segoe UI, Roboto, sans-serif; }
+    body {
+      margin: 0;
+      padding: 14px;
+      background: var(--bg);
+      color: var(--text);
+      line-height: 1.45;
+    }
+    .container { max-width: 780px; margin: 0 auto; }
+    h1 { margin: 0 0 4px; font-size: 1.35rem; }
+    .subtitle { color: var(--muted); font-size: 0.85rem; margin: 0 0 14px; }
+    .card {
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: 14px;
+      margin-bottom: 12px;
+    }
+    .kpis {
+      display: grid;
+      grid-template-columns: repeat(4, 1fr);
+      gap: 8px;
+      margin-bottom: 12px;
+    }
+    .kpi {
+      background: rgba(15, 23, 42, 0.65);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 10px 8px;
+      text-align: center;
+    }
+    .kpi .label { font-size: 0.72rem; color: var(--muted); }
+    .kpi .value { font-size: 1.35rem; font-weight: 800; margin-top: 2px; }
+    .kpi.ok .value { color: var(--ok); }
+    .kpi.warn .value { color: var(--warn); }
+    .kpi.danger .value { color: var(--danger); }
+
+    #reader {
+      width: 100%;
+      border-radius: 10px;
+      overflow: hidden;
+      background: #020617;
+      border: 1px solid var(--border);
+    }
+    .alert-banner {
+      border-radius: 10px;
+      padding: 12px 14px;
+      margin-top: 10px;
+      font-weight: 700;
+      font-size: 0.98rem;
+      display: none;
+      border: 2px solid transparent;
+    }
+    .alert-banner.ok {
+      display: block;
+      background: var(--ok-bg);
+      color: #86efac;
+      border-color: var(--ok);
+    }
+    .alert-banner.double {
+      display: block;
+      background: var(--danger-bg);
+      color: #fca5a5;
+      border-color: var(--danger);
+      animation: pulse 0.5s ease-in-out 2;
+    }
+    .alert-banner.unknown {
+      display: block;
+      background: var(--warn-bg);
+      color: #fde68a;
+      border-color: var(--warn);
+    }
+    @keyframes pulse {
+      0%, 100% { transform: scale(1); }
+      50% { transform: scale(1.02); }
+    }
+    .alert-detail { font-weight: 400; font-size: 0.85rem; margin-top: 4px; color: var(--text); }
+
+    /* Kartu Detail Barang Realtime */
+    .item-card {
+      margin-top: 10px;
+      background: rgba(15, 23, 42, 0.72);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 12px 14px;
+    }
+    .item-card-head {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      margin-bottom: 8px;
+    }
+    .item-card-resi {
+      font-size: 1.08rem;
+      font-weight: 800;
+      letter-spacing: 0.4px;
+    }
+    .pill-group { display: flex; flex-wrap: wrap; gap: 6px; }
+    .pill {
+      display: inline-block;
+      padding: 3px 9px;
+      border-radius: 999px;
+      font-size: 0.74rem;
+      font-weight: 700;
+      background: rgba(56, 189, 248, 0.16);
+      color: var(--accent);
+      border: 1px solid rgba(56, 189, 248, 0.35);
+    }
+    .pill.multi {
+      background: rgba(245, 158, 11, 0.22);
+      color: #fde68a;
+      border-color: var(--warn);
+    }
+    .pill.courier {
+      background: rgba(148, 163, 184, 0.18);
+      color: #e2e8f0;
+      border-color: var(--border);
+    }
+    .item-meta {
+      font-size: 0.8rem;
+      color: var(--muted);
+      margin-bottom: 8px;
+    }
+    .item-list {
+      list-style: none;
+      margin: 0;
+      padding: 0;
+      display: grid;
+      gap: 6px;
+    }
+    .item-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      background: rgba(30, 41, 59, 0.85);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 8px 10px;
+      font-size: 0.92rem;
+    }
+    .item-name { font-weight: 600; color: var(--text); }
+    .item-qty {
+      background: var(--ok);
+      color: #052e16;
+      font-weight: 800;
+      padding: 2px 9px;
+      border-radius: 999px;
+      font-size: 0.82rem;
+      white-space: nowrap;
+    }
+
+    .btn-row { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 10px; }
+    button {
+      background: var(--accent);
+      color: #0f172a;
+      border: none;
+      border-radius: 8px;
+      padding: 10px 14px;
+      font-weight: 700;
+      font-size: 0.9rem;
+      cursor: pointer;
+      flex: 1;
+      min-width: 120px;
+    }
+    button.secondary { background: #334155; color: var(--text); }
+    button.danger { background: var(--danger); color: #fff; }
+    button.success { background: var(--ok); color: #052e16; }
+    button:disabled { opacity: 0.45; cursor: not-allowed; }
+
+    .input-row { display: flex; gap: 8px; margin-top: 10px; }
+    input[type="text"] {
+      flex: 1;
+      background: #0f172a;
+      color: var(--text);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 10px 12px;
+      font-size: 0.95rem;
+    }
+    .file-label {
+      display: block;
+      border: 2px dashed var(--border);
+      border-radius: 10px;
+      padding: 12px;
+      text-align: center;
+      cursor: pointer;
+      background: rgba(15, 23, 42, 0.4);
+      font-size: 0.88rem;
+    }
+    .file-label input { display: none; }
+    .file-label strong { color: var(--accent); }
+    .csv-controls {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 10px;
+      align-items: center;
+      justify-content: space-between;
+      margin-top: 10px;
+      font-size: 0.82rem;
+      color: var(--muted);
+    }
+    .mode-pills { display: flex; gap: 6px; }
+    .mode-pill {
+      background: #0f172a;
+      color: var(--muted);
+      border: 1px solid var(--border);
+      border-radius: 999px;
+      padding: 5px 10px;
+      font-size: 0.78rem;
+      cursor: pointer;
+      min-width: auto;
+      flex: 0 0 auto;
+    }
+    .mode-pill.active {
+      background: rgba(56, 189, 248, 0.18);
+      color: var(--accent);
+      border-color: var(--accent);
+    }
+
+    .tabs { display: flex; gap: 6px; margin-bottom: 10px; }
+    .tab-btn {
+      background: #0f172a;
+      color: var(--muted);
+      border: 1px solid var(--border);
+      padding: 8px 12px;
+      border-radius: 8px;
+      font-size: 0.82rem;
+      min-width: auto;
+      flex: 0 0 auto;
+    }
+    .tab-btn.active { background: var(--accent); color: #0f172a; border-color: var(--accent); }
+
+    .table-wrap { max-height: 280px; overflow-y: auto; }
+    table { width: 100%; border-collapse: collapse; font-size: 0.82rem; }
+    th, td { border-bottom: 1px solid var(--border); padding: 7px 6px; text-align: left; }
+    th { color: var(--muted); position: sticky; top: 0; background: var(--card); }
+    .badge {
+      display: inline-block;
+      padding: 2px 7px;
+      border-radius: 999px;
+      font-size: 0.72rem;
+      font-weight: 700;
+    }
+    .badge.ok { background: var(--ok-bg); color: #86efac; }
+    .badge.double { background: var(--danger-bg); color: #fca5a5; }
+    .badge.unknown { background: var(--warn-bg); color: #fde68a; }
+    .hidden { display: none; }
+  </style>
+</head>
+<body>
+  <div class="container">
+    <h1>Scanner Packing &amp; Anti-Double Resi</h1>
+    <p class="subtitle">
+      Scan barcode/QR resi pakai kamera HP secara realtime. Menampilkan <strong>detail barang &amp; Qty per baris</strong>, badge <strong>MULTI-UNIT</strong>, alarm <strong>DOUBLE SCAN</strong>, dan auto-dedupe CSV.
+    </p>
+
+    <div class="kpis">
+      <div class="kpi ok"><div class="label">Sudah Scan</div><div class="value" id="kpiScanned">0</div></div>
+      <div class="kpi"><div class="label">Target CSV</div><div class="value" id="kpiTarget">-</div></div>
+      <div class="kpi danger"><div class="label">Double</div><div class="value" id="kpiDouble">0</div></div>
+      <div class="kpi warn"><div class="label">Belum Scan</div><div class="value" id="kpiRemain">-</div></div>
+    </div>
+
+    <div class="card">
+      <label class="file-label">
+        <input type="file" id="csvInput" accept=".csv,text/csv" multiple />
+        <div id="csvStatus">Opsional: Klik untuk upload <strong>CSV Orderan Hari Ini</strong> (bisa 1 atau banyak batch sekaligus)</div>
+      </label>
+      <div class="csv-controls">
+        <div class="mode-pills">
+          <button type="button" class="mode-pill active" id="modeSmartMerge">Smart Merge (Auto-Dedupe)</button>
+          <button type="button" class="mode-pill" id="modeReplace">Sync / Ganti CSV (Jaga Log Scan)</button>
+        </div>
+        <button type="button" class="secondary" id="clearCsvBtn" style="padding:5px 10px; font-size:0.78rem; min-width:auto; flex:0 0 auto;">Hapus CSV</button>
+      </div>
+    </div>
+
+    <div class="card">
+      <div id="reader"></div>
+      <div class="alert-banner" id="alertBanner">
+        <div id="alertTitle"></div>
+        <div class="alert-detail" id="alertDetail"></div>
+      </div>
+
+      <!-- Kartu Detail Barang Realtime -->
+      <div class="item-card" id="itemCard">
+        <div class="item-card-head">
+          <div class="item-card-resi" id="itemResi">Menunggu scan resi...</div>
+          <div class="pill-group" id="itemPills"></div>
+        </div>
+        <div class="item-meta" id="itemMeta">Upload CSV orderan untuk melihat rincian varian, Qty per item, Order ID, dan ekspedisi.</div>
+        <ul class="item-list" id="itemList"></ul>
+      </div>
+
+      <div class="btn-row">
+        <button id="startCamBtn" class="success">Mulai Kamera HP</button>
+        <button id="stopCamBtn" class="secondary hidden">Stop Kamera</button>
+        <button id="undoBtn" class="secondary" disabled>Undo Terakhir</button>
+      </div>
+
+      <div class="input-row">
+        <input type="text" id="manualInput" placeholder="Atau ketik / tembak scanner USB No. Resi (JY...)..." />
+        <button id="manualAddBtn" style="flex:0 0 auto; min-width:90px;">Cek</button>
+      </div>
+    </div>
+
+    <div class="card">
+      <div class="tabs">
+        <button class="tab-btn active" data-tab="logTab">Riwayat Scan</button>
+        <button class="tab-btn" data-tab="remainTab">Belum Ter-scan</button>
+      </div>
+
+      <div id="logTab" class="table-wrap">
+        <table>
+          <thead>
+            <tr>
+              <th>Jam</th>
+              <th>No. Resi</th>
+              <th>Status</th>
+              <th>Info Produk / Qty</th>
+            </tr>
+          </thead>
+          <tbody id="logBody"></tbody>
+        </table>
+      </div>
+
+      <div id="remainTab" class="table-wrap hidden">
+        <table>
+          <thead>
+            <tr>
+              <th>No. Resi</th>
+              <th>Order ID</th>
+              <th>Produk / Varian</th>
+              <th>Qty</th>
+            </tr>
+          </thead>
+          <tbody id="remainBody"></tbody>
+        </table>
+      </div>
+
+      <div class="btn-row">
+        <button id="exportLogBtn" class="secondary">Export Log Scan (CSV)</button>
+        <button id="exportRemainBtn" class="secondary">Export Belum Scan (CSV)</button>
+        <button id="resetBtn" class="danger">Reset Sesi</button>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    // State
+    let orderMap = new Map(); // canonicalKey -> { trackingId, orderId, summary, qty, provider, items: [{label, qty}], signatures: Set }
+    let orderIdToKey = new Map(); // orderId -> canonicalKey
+    let scannedSet = new Set(); // unique valid/manual canonical keys
+    let scanLogs = []; // { time, resi, status, info }
+    let doubleCount = 0;
+    let csvMode = 'merge'; // 'merge' | 'replace'
+    let loadedCsvNames = [];
+    let html5QrCode = null;
+    let lastScanText = '';
+    let lastScanTime = 0;
+
+    // Elements
+    const csvInput = document.getElementById('csvInput');
+    const csvStatus = document.getElementById('csvStatus');
+    const modeSmartMergeBtn = document.getElementById('modeSmartMerge');
+    const modeReplaceBtn = document.getElementById('modeReplace');
+    const clearCsvBtn = document.getElementById('clearCsvBtn');
+    const startCamBtn = document.getElementById('startCamBtn');
+    const stopCamBtn = document.getElementById('stopCamBtn');
+    const undoBtn = document.getElementById('undoBtn');
+    const manualInput = document.getElementById('manualInput');
+    const manualAddBtn = document.getElementById('manualAddBtn');
+    const alertBanner = document.getElementById('alertBanner');
+    const alertTitle = document.getElementById('alertTitle');
+    const alertDetail = document.getElementById('alertDetail');
+    const itemResi = document.getElementById('itemResi');
+    const itemPills = document.getElementById('itemPills');
+    const itemMeta = document.getElementById('itemMeta');
+    const itemList = document.getElementById('itemList');
+    const logBody = document.getElementById('logBody');
+    const remainBody = document.getElementById('remainBody');
+
+    function beep(freq = 880, duration = 120, type = 'sine', repeat = 1) {
+      try {
+        const ctx = new (window.AudioContext || window.webkitAudioContext)();
+        for (let i = 0; i < repeat; i++) {
+          const osc = ctx.createOscillator();
+          const gain = ctx.createGain();
+          osc.type = type;
+          osc.frequency.value = freq;
+          osc.connect(gain);
+          gain.connect(ctx.destination);
+          const start = ctx.currentTime + i * ((duration + 60) / 1000);
+          osc.start(start);
+          osc.stop(start + duration / 1000);
+        }
+      } catch (e) {}
+    }
+
+    function normalizeCode(raw) {
+      const s = String(raw || '').trim().toUpperCase();
+      const m = s.match(/(JY\d{8,}|JX\d{8,}|SPX[A-Z0-9]+|JT[A-Z0-9]+|\b\d{12}\b)/);
+      return m ? m[1] : s;
+    }
+
+    function normalizeOrderId(raw) {
+      return String(raw || '').replace(/\D+/g, '').trim();
+    }
+
+    function nowTime() {
+      return new Date().toLocaleTimeString('id-ID', { hour12: false });
+    }
+
+    function showAlert(kind, title, detail) {
+      alertBanner.className = `alert-banner ${kind}`;
+      alertTitle.textContent = title;
+      alertDetail.textContent = detail || '';
+    }
+
+    function renderItemCard(code, status, rec) {
+      itemResi.textContent = `Resi: ${code}`;
+      const pills = [];
+
+      if (status === 'OK') {
+        pills.push('<span class="pill" style="background:var(--ok-bg);color:#86efac;border-color:var(--ok);">OK</span>');
+      } else if (status === 'DOUBLE') {
+        pills.push('<span class="pill" style="background:var(--danger-bg);color:#fca5a5;border-color:var(--danger);">DOUBLE</span>');
+      } else if (status === 'TIDAK_DI_CSV') {
+        pills.push('<span class="pill" style="background:var(--warn-bg);color:#fde68a;border-color:var(--warn);">TIDAK DI CSV</span>');
+      }
+
+      if (rec) {
+        const isMulti = (rec.qty > 1) || ((rec.items && rec.items.length > 1)) || /cargo/i.test(rec.provider || '');
+        if (isMulti) pills.push('<span class="pill multi">MULTI-UNIT</span>');
+        if (rec.provider) pills.push(`<span class="pill courier">${rec.provider}</span>`);
+        itemMeta.textContent = `Order ID: ${rec.orderId || '-'} • Total Qty: ${rec.qty} unit`;
+
+        const items = (rec.items && rec.items.length)
+          ? rec.items
+          : [{ label: rec.summary || 'Item', qty: rec.qty || 1 }];
+
+        itemList.innerHTML = items.map(it =>
+          `<li class="item-row"><span class="item-name">${it.label}</span><span class="item-qty">x${it.qty}</span></li>`
+        ).join('');
+      } else {
+        itemPills.innerHTML = pills.join('');
+        itemMeta.textContent = orderMap.size > 0
+          ? 'Nomor resi ini tidak ditemukan di CSV orderan hari ini.'
+          : 'Mode tanpa CSV: belum ada rincian barang di layar.';
+        itemList.innerHTML = '';
+        return;
+      }
+      itemPills.innerHTML = pills.join('');
+    }
+
+    function updateCsvStatusText(extra = '') {
+      if (orderMap.size === 0) {
+        csvStatus.innerHTML = 'Opsional: Klik untuk upload <strong>CSV Orderan Hari Ini</strong> (bisa 1 atau banyak batch sekaligus)';
+        return;
+      }
+      const names = loadedCsvNames.slice(-3).join(', ');
+      csvStatus.innerHTML = `CSV aktif: <strong>${orderMap.size} resi unik</strong> (${names})${extra ? ` • <span style="color:#86efac">${extra}</span>` : ''}`;
+    }
+
+    function updateUI() {
+      document.getElementById('kpiScanned').textContent = scannedSet.size;
+      document.getElementById('kpiDouble').textContent = doubleCount;
+
+      if (orderMap.size > 0) {
+        document.getElementById('kpiTarget').textContent = orderMap.size;
+        let remain = 0;
+        const rows = [];
+        for (const [key, info] of orderMap.entries()) {
+          if (!scannedSet.has(key)) {
+            remain++;
+            rows.push(`<tr><td>${info.trackingId || key}</td><td>${info.orderId || '-'}</td><td>${info.summary}</td><td>${info.qty}</td></tr>`);
+          }
+        }
+        document.getElementById('kpiRemain').textContent = remain;
+        remainBody.innerHTML = rows.length ? rows.join('') : '<tr><td colspan="4" style="text-align:center;color:#86efac;">Semua resi di CSV sudah ter-scan!</td></tr>';
+      } else {
+        document.getElementById('kpiTarget').textContent = '-';
+        document.getElementById('kpiRemain').textContent = '-';
+        remainBody.innerHTML = '<tr><td colspan="4" style="text-align:center;color:#94a3b8;">Upload CSV orderan untuk melihat daftar resi belum ter-scan.</td></tr>';
+      }
+
+      logBody.innerHTML = scanLogs.slice(0, 100).map(l => {
+        const cls = l.status === 'OK' ? 'ok' : (l.status === 'DOUBLE' ? 'double' : 'unknown');
+        return `<tr><td>${l.time}</td><td><strong>${l.resi}</strong></td><td><span class="badge ${cls}">${l.status}</span></td><td>${l.info}</td></tr>`;
+      }).join('');
+
+      undoBtn.disabled = scanLogs.length === 0;
+      saveState();
+    }
+
+    function saveState() {
+      try {
+        const serializedOrders = Array.from(orderMap.entries()).map(([k, v]) => [
+          k,
+          {
+            trackingId: v.trackingId,
+            orderId: v.orderId,
+            summary: v.summary,
+            qty: v.qty,
+            provider: v.provider,
+            items: v.items || [],
+            signatures: Array.from(v.signatures || [])
+          }
+        ]);
+        localStorage.setItem('scanner_packing_state_v3', JSON.stringify({
+          scanned: Array.from(scannedSet),
+          logs: scanLogs.slice(0, 500),
+          doubleCount,
+          loadedCsvNames,
+          orders: serializedOrders
+        }));
+      } catch (e) {}
+    }
+
+    function loadState() {
+      try {
+        const raw = localStorage.getItem('scanner_packing_state_v3');
+        if (!raw) return;
+        const st = JSON.parse(raw);
+        scannedSet = new Set(st.scanned || []);
+        scanLogs = st.logs || [];
+        doubleCount = st.doubleCount || 0;
+        loadedCsvNames = st.loadedCsvNames || [];
+        orderMap.clear();
+        orderIdToKey.clear();
+        for (const [k, v] of (st.orders || [])) {
+          const entry = { ...v, items: v.items || [], signatures: new Set(v.signatures || []) };
+          orderMap.set(k, entry);
+          if (entry.orderId) orderIdToKey.set(entry.orderId, k);
+        }
+        updateCsvStatusText();
+      } catch (e) {}
+    }
+
+    function processScan(rawCode, fromCamera = false) {
+      const code = normalizeCode(rawCode);
+      if (!code) return;
+
+      const now = Date.now();
+      if (fromCamera && code === lastScanText && now - lastScanTime < 1500) return;
+      lastScanText = code;
+      lastScanTime = now;
+
+      const matchedKey = orderMap.has(code)
+        ? code
+        : (orderIdToKey.get(normalizeOrderId(code)) || code);
+      const rec = orderMap.get(matchedKey) || null;
+
+      const t = nowTime();
+      if (scannedSet.has(matchedKey) || scannedSet.has(code)) {
+        doubleCount++;
+        const info = rec ? `${rec.summary} (Qty: ${rec.qty})` : 'Sudah pernah di-scan';
+        scanLogs.unshift({ time: t, resi: code, status: 'DOUBLE', info });
+        showAlert('double', `WARNING DOUBLE SCAN: ${code}`, 'Paket ini sudah pernah di-scan sebelumnya!');
+        renderItemCard(code, 'DOUBLE', rec);
+        beep(300, 220, 'square', 2);
+        if (navigator.vibrate) navigator.vibrate([200, 100, 200]);
+      } else if (orderMap.size > 0 && !rec) {
+        scanLogs.unshift({ time: t, resi: code, status: 'TIDAK_DI_CSV', info: 'Tidak ditemukan di CSV hari ini' });
+        showAlert('unknown', `RESI TIDAK ADA DI CSV: ${code}`, 'Cek ulang apakah ini orderan hari lain atau resi nyasar.');
+        renderItemCard(code, 'TIDAK_DI_CSV', null);
+        beep(520, 180, 'sawtooth', 1);
+        if (navigator.vibrate) navigator.vibrate([150]);
+      } else {
+        scannedSet.add(matchedKey);
+        const info = rec ? `${rec.summary} (Qty: ${rec.qty})` : 'Terdata (tanpa CSV)';
+        scanLogs.unshift({ time: t, resi: code, status: 'OK', info });
+        showAlert('ok', `OK: ${code}`, rec ? `Total ${rec.qty} unit siap dikemas.` : 'Terdata tanpa CSV.');
+        renderItemCard(code, 'OK', rec);
+        beep(980, 90, 'sine', 1);
+        if (navigator.vibrate) navigator.vibrate(60);
+      }
+
+      updateUI();
+    }
+
+    function parseCsvFile(file) {
+      return new Promise((resolve) => {
+        Papa.parse(file, {
+          header: true,
+          skipEmptyLines: true,
+          complete: (res) => resolve(res.data || []),
+          error: () => resolve([])
+        });
+      });
+    }
+
+    csvInput.addEventListener('change', async (e) => {
+      const files = Array.from(e.target.files || []);
+      if (!files.length) return;
+
+      if (csvMode === 'replace') {
+        orderMap.clear();
+        orderIdToKey.clear();
+        loadedCsvNames = [];
+      }
+
+      let rawRowCount = 0;
+      let exactDuplicateRowsRemoved = 0;
+      let mergedOrderIdsCount = 0;
+
+      const batchGroups = new Map();
+      for (const file of files) {
+        const rows = await parseCsvFile(file);
+        loadedCsvNames.push(file.name);
+        for (const row of rows) {
+          rawRowCount++;
+          const tid = normalizeCode(row['Tracking ID'] || '');
+          const oid = normalizeOrderId(row['Order ID'] || '');
+          const key = tid || (oid ? `OID:${oid}` : '');
+          if (!key) continue;
+
+          const itemName = String(row['Variation'] || row['Seller SKU'] || row['Product Name'] || '').trim();
+          const qty = parseInt(row['Quantity'], 10) || 1;
+          const sig = `${oid}|${tid}|${itemName.toUpperCase()}|${qty}`;
+
+          if (!batchGroups.has(key)) {
+            batchGroups.set(key, {
+              trackingId: tid,
+              orderId: oid,
+              provider: String(row['Shipping Provider Name'] || '').trim(),
+              items: [],
+              signatures: new Set()
+            });
+          }
+          const grp = batchGroups.get(key);
+          if (grp.signatures.has(sig)) {
+            exactDuplicateRowsRemoved++;
+            continue;
+          }
+          grp.signatures.add(sig);
+          grp.items.push({ label: itemName || 'Item', qty });
+        }
+      }
+
+      for (const [key, grp] of batchGroups.entries()) {
+        const existingKey = orderMap.has(key)
+          ? key
+          : (grp.orderId && orderIdToKey.get(grp.orderId)) || null;
+
+        const batchQty = grp.items.reduce((s, it) => s + it.qty, 0);
+
+        if (existingKey && csvMode === 'merge') {
+          const existing = orderMap.get(existingKey);
+          const newItems = grp.items.filter(it => {
+            const s = `${grp.orderId}|${grp.trackingId}|${it.label.toUpperCase()}|${it.qty}`;
+            if (existing.signatures.has(s)) return false;
+            existing.signatures.add(s);
+            return true;
+          });
+          if (newItems.length === 0) {
+            mergedOrderIdsCount++;
+          } else {
+            existing.items = (existing.items || []).concat(newItems);
+            existing.qty += newItems.reduce((s, it) => s + it.qty, 0);
+            existing.summary = existing.items.map(it => `${it.label} x${it.qty}`).join(' + ');
+          }
+        } else {
+          const entry = {
+            trackingId: grp.trackingId || key,
+            orderId: grp.orderId,
+            items: grp.items,
+            summary: grp.items.map(it => `${it.label} x${it.qty}`).join(' + '),
+            qty: batchQty,
+            provider: grp.provider,
+            signatures: grp.signatures
+          };
+          orderMap.set(key, entry);
+          if (grp.orderId) orderIdToKey.set(grp.orderId, key);
+        }
+      }
+
+      const removedTotal = exactDuplicateRowsRemoved + mergedOrderIdsCount;
+      const note = removedTotal > 0 ? `auto-hapus ${removedTotal} duplikat identik` : `${rawRowCount} baris diproses`;
+      updateCsvStatusText(note);
+      updateUI();
+      csvInput.value = '';
+    });
+
+    modeSmartMergeBtn.addEventListener('click', () => {
+      csvMode = 'merge';
+      modeSmartMergeBtn.classList.add('active');
+      modeReplaceBtn.classList.remove('active');
+    });
+
+    modeReplaceBtn.addEventListener('click', () => {
+      csvMode = 'replace';
+      modeReplaceBtn.classList.add('active');
+      modeSmartMergeBtn.classList.remove('active');
+    });
+
+    clearCsvBtn.addEventListener('click', () => {
+      if (!confirm('Hapus data CSV target? (Riwayat scan tetap aman)')) return;
+      orderMap.clear();
+      orderIdToKey.clear();
+      loadedCsvNames = [];
+      updateCsvStatusText();
+      updateUI();
+    });
+
+    // Camera controls
+    startCamBtn.addEventListener('click', async () => {
+      try {
+        if (!html5QrCode) html5QrCode = new Html5Qrcode('reader');
+        await html5QrCode.start(
+          { facingMode: 'environment' },
+          { fps: 10, qrbox: { width: 260, height: 140 } },
+          (decodedText) => processScan(decodedText, true),
+          () => {}
+        );
+        startCamBtn.classList.add('hidden');
+        stopCamBtn.classList.remove('hidden');
+      } catch (err) {
+        showAlert('unknown', 'Kamera tidak bisa dibuka', 'Pastikan halaman dibuka lewat HTTPS atau localhost, dan izinkan akses kamera di browser HP.');
+      }
+    });
+
+    stopCamBtn.addEventListener('click', async () => {
+      if (html5QrCode) {
+        try { await html5QrCode.stop(); } catch (e) {}
+      }
+      startCamBtn.classList.remove('hidden');
+      stopCamBtn.classList.add('hidden');
+    });
+
+    function handleManual() {
+      const val = manualInput.value.trim();
+      if (!val) return;
+      processScan(val, false);
+      manualInput.value = '';
+      manualInput.focus();
+    }
+    manualAddBtn.addEventListener('click', handleManual);
+    manualInput.addEventListener('keydown', (e) => { if (e.key === 'Enter') handleManual(); });
+
+    undoBtn.addEventListener('click', () => {
+      const last = scanLogs.shift();
+      if (!last) return;
+      if (last.status === 'DOUBLE') doubleCount = Math.max(0, doubleCount - 1);
+      else if (last.status === 'OK') {
+        const stillExists = scanLogs.some(l => l.resi === last.resi && l.status === 'OK');
+        if (!stillExists) scannedSet.delete(last.resi);
+      }
+      showAlert('unknown', `Undo: ${last.resi}`, `Log status ${last.status} dibatalkan.`);
+      updateUI();
+    });
+
+    document.querySelectorAll('.tab-btn').forEach(btn => {
+      btn.addEventListener('click', () => {
+        document.querySelectorAll('.tab-btn').forEach(b => b.classList.remove('active'));
+        btn.classList.add('active');
+        const target = btn.dataset.tab;
+        document.getElementById('logTab').classList.toggle('hidden', target !== 'logTab');
+        document.getElementById('remainTab').classList.toggle('hidden', target !== 'remainTab');
+      });
+    });
+
+    function downloadCsv(filename, lines) {
+      const blob = new Blob([lines.join('\n')], { type: 'text/csv;charset=utf-8' });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = filename;
+      a.click();
+      setTimeout(() => URL.revokeObjectURL(url), 1000);
+    }
+
+    document.getElementById('exportLogBtn').addEventListener('click', () => {
+      const lines = ['Jam,No_Resi,Status,Info'].concat(
+        scanLogs.map(l => `${l.time},${l.resi},${l.status},"${String(l.info).replace(/"/g, '""')}"`)
+      );
+      downloadCsv(`log_scan_packing_${new Date().toISOString().slice(0, 10)}.csv`, lines);
+    });
+
+    document.getElementById('exportRemainBtn').addEventListener('click', () => {
+      const lines = ['No_Resi,Order_ID,Produk_Varian,Qty'];
+      for (const [key, info] of orderMap.entries()) {
+        if (!scannedSet.has(key)) {
+          lines.push(`${info.trackingId || key},${info.orderId},"${String(info.summary).replace(/"/g, '""')}",${info.qty}`);
+        }
+      }
+      downloadCsv(`belum_terscan_${new Date().toISOString().slice(0, 10)}.csv`, lines);
+    });
+
+    document.getElementById('resetBtn').addEventListener('click', () => {
+      if (!confirm('Reset semua data scan di sesi ini?')) return;
+      scannedSet.clear();
+      scanLogs = [];
+      doubleCount = 0;
+      alertBanner.className = 'alert-banner';
+      itemResi.textContent = 'Menunggu scan resi...';
+      itemPills.innerHTML = '';
+      itemMeta.textContent = 'Upload CSV orderan untuk melihat rincian varian, Qty per item, Order ID, dan ekspedisi.';
+      itemList.innerHTML = '';
+      localStorage.removeItem('scanner_packing_state_v3');
+      updateUI();
+    });
+
+    loadState();
+    updateUI();
+  </script>
+</body>
+</html>
